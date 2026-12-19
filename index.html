@@ -1,0 +1,1544 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Todis - Gestione Turni &amp; Cassa</title>
+    <meta name="theme-color" content="#006837">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        todis: {
+                            green: '#006837',
+                            greenDark: '#004d28',
+                            greenLight: '#e6f2ec',
+                            orange: '#F37021',
+                            orangeHover: '#d95d16'
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        body { background-color: #f3f6f4; color: #1f2937; }
+        .tabular-nums { font-variant-numeric: tabular-nums; }
+        .custom-scrollbar::-webkit-scrollbar { height: 7px; width: 7px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .swap-selected { box-shadow: 0 0 0 3px #F37021 !important; border-color: #F37021 !important; }
+        .drag-over { box-shadow: 0 0 0 2px #006837 !important; background-color: #e6f2ec !important; }
+        @media print {
+            .no-print { display: none !important; }
+            body { background: #fff !important; }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <div id="toastContainer" class="fixed bottom-5 right-4 z-[90] flex flex-col gap-2 pointer-events-none no-print"></div>
+
+    <!-- Header -->
+    <header class="bg-todis-green text-white shadow-md sticky top-0 z-30 no-print">
+        <div class="max-w-[1440px] mx-auto px-4 h-16 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 bg-white rounded-xl flex items-center justify-center shrink-0">
+                    <span class="text-todis-green font-extrabold text-xl">T<span class="text-todis-orange">.</span></span>
+                </div>
+                <div class="min-w-0">
+                    <h1 id="headerStoreTitle" class="text-sm sm:text-base font-extrabold truncate">Todis #142 — Turni &amp; Cassa</h1>
+                    <p id="headerSubtitle" class="text-[11px] text-green-100 truncate">Griglia Turni Settimanale</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+                <button onclick="switchView('grid')" id="nav-grid" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-todis-green">Griglia</button>
+                <button onclick="switchView('history')" id="nav-history" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25">Schede &amp; Ore</button>
+                <button onclick="switchView('employees')" id="nav-employees" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25">Staff</button>
+                <button onclick="switchView('cash')" id="nav-cash" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25">Cassa</button>
+                <button onclick="switchView('backup')" id="nav-backup" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25">Setup &amp; Audit</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+
+        <!-- VIEW 1: GRIGLIA -->
+        <section id="view-grid" class="space-y-4">
+            <div class="bg-white rounded-2xl p-3 shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-2 no-print">
+                <div class="inline-flex gap-1">
+                    <button onclick="setGridTab('week')" id="gridTab-week" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-todis-green text-white">Griglia 7gg</button>
+                    <button onclick="setGridTab('today')" id="gridTab-today" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-700">Oggi in Negozio</button>
+                    <button onclick="setGridTab('leave')" id="gridTab-leave" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-700">Piano Ferie</button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="saveCurrentWeekTemplate()" class="px-3 py-2 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700">Salva Modello</button>
+                    <button onclick="applySavedTemplate()" class="px-3 py-2 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700">Applica Modello</button>
+                    <button onclick="downloadGroupPNG()" class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">PNG Gruppo</button>
+                </div>
+            </div>
+
+            <div id="grid-tab-week" class="space-y-4">
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-3 no-print">
+                    <div class="flex items-center gap-2">
+                        <button onclick="changeWeek(-1)" class="p-2 rounded-xl bg-gray-100 hover:bg-gray-200"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+                        <input type="week" id="weekInput" onchange="setWeekFromInput(this.value)" class="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold">
+                        <button onclick="changeWeek(1)" class="p-2 rounded-xl bg-gray-100 hover:bg-gray-200"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+                        <span id="weekDatesLabel" class="text-xs font-semibold text-gray-500 ml-1"></span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="inline-flex bg-gray-100 p-1 rounded-xl">
+                            <button onclick="setGridMode('edit')" id="mode-edit" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white text-todis-green shadow-sm">Modifica</button>
+                            <button onclick="setGridMode('swap')" id="mode-swap" class="px-2.5 py-1 rounded-lg text-xs font-bold text-gray-600">Scambia</button>
+                            <button onclick="setGridMode('copy')" id="mode-copy" class="px-2.5 py-1 rounded-lg text-xs font-bold text-gray-600">Copia</button>
+                        </div>
+                        <button onclick="undoLastAction()" id="btnUndo" disabled class="px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-50 text-blue-700 disabled:opacity-40">Annulla</button>
+                        <button onclick="autoGenerateWeek()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-todis-orange text-white hover:bg-todis-orangeHover">Auto-Genera</button>
+                        <button onclick="openHoursModal()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200">Orari M/P/S</button>
+                        <button onclick="toggleWeekLock()" id="btnWeekLock" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-todis-greenLight text-todis-green">Blocca sett.</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 border-l-4 border-l-todis-green">
+                        <p class="text-[11px] font-bold text-gray-500 uppercase">Ore Settimana</p>
+                        <p id="kpiHours" class="text-2xl font-extrabold text-gray-900 tabular-nums mt-1">0h</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 border-l-4 border-l-blue-500">
+                        <p class="text-[11px] font-bold text-gray-500 uppercase">In Turno Oggi</p>
+                        <p id="kpiWorking" class="text-2xl font-extrabold text-gray-900 tabular-nums mt-1">0</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 border-l-4 border-l-emerald-500">
+                        <p class="text-[11px] font-bold text-gray-500 uppercase">Copertura Cassa</p>
+                        <p id="kpiCashCov" class="text-2xl font-extrabold text-gray-900 tabular-nums mt-1">0/14</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 border-l-4 border-l-todis-orange">
+                        <p class="text-[11px] font-bold text-gray-500 uppercase">Alert / Riposi</p>
+                        <p id="kpiAlerts" class="text-2xl font-extrabold text-gray-900 tabular-nums mt-1">0</p>
+                    </div>
+                </div>
+
+                <div id="conflictsBox" class="hidden bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-900">
+                    <p class="font-bold mb-1">Conflitti e scoperture rilevate:</p>
+                    <ul id="conflictsList" class="list-disc pl-5 space-y-0.5"></ul>
+                </div>
+
+                <div id="gridCaptureArea" class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                    <div class="overflow-x-auto custom-scrollbar">
+                        <table class="w-full min-w-[960px] border-collapse">
+                            <thead>
+                                <tr class="bg-gray-50 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase">
+                                    <th class="py-3 px-4 text-left w-56 sticky left-0 bg-gray-50 z-10 border-r border-gray-200">Dipendente</th>
+                                    <th class="py-3 px-2 text-center">Lun</th>
+                                    <th class="py-3 px-2 text-center">Mar</th>
+                                    <th class="py-3 px-2 text-center">Mer</th>
+                                    <th class="py-3 px-2 text-center">Gio</th>
+                                    <th class="py-3 px-2 text-center">Ven</th>
+                                    <th class="py-3 px-2 text-center">Sab</th>
+                                    <th class="py-3 px-2 text-center">Dom</th>
+                                </tr>
+                            </thead>
+                            <tbody id="scheduleBody" class="divide-y divide-gray-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div id="grid-tab-today" class="hidden space-y-4">
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <label class="text-xs font-bold text-gray-600">Data:</label>
+                        <input type="date" id="todayDateInput" onchange="renderTodayTab()" class="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold">
+                    </div>
+                    <div id="todayDeptBadges" class="flex flex-wrap gap-1.5 text-xs font-bold"></div>
+                </div>
+                <div id="todayColumns" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"></div>
+            </div>
+
+            <div id="grid-tab-leave" class="hidden space-y-4">
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <button onclick="shiftLeaveMonth(-1)" class="p-2 rounded-xl bg-gray-100"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+                        <span id="leaveMonthLabel" class="text-sm font-extrabold min-w-[140px] text-center"></span>
+                        <button onclick="shiftLeaveMonth(1)" class="p-2 rounded-xl bg-gray-100"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+                    </div>
+                    <div id="leaveOverlapSummary" class="text-xs font-bold text-amber-800"></div>
+                </div>
+                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-x-auto custom-scrollbar">
+                    <table id="leaveTable" class="w-full border-collapse text-[11px]"></table>
+                </div>
+            </div>
+        </section>
+
+        <!-- VIEW 2: SCHEDE & WHATSAPP -->
+        <section id="view-history" class="hidden space-y-5">
+            <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-wrap items-end gap-3 no-print">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-500 uppercase mb-1">Dipendente</label>
+                    <select id="histEmpSelect" onchange="renderHistoryView()" class="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm font-semibold"></select>
+                </div>
+                <label class="inline-flex items-center gap-2 text-xs font-semibold text-gray-600 pb-2">
+                    <input type="checkbox" id="waIncludeBank" checked onchange="renderHistoryView()"> Includi Banca Ore in WhatsApp
+                </label>
+                <div class="flex flex-wrap gap-2 ml-auto">
+                    <button onclick="sendCurrentEmployeeWhatsApp()" class="px-4 py-2 rounded-xl text-xs font-bold bg-[#25D366] text-white">Invia su WhatsApp</button>
+                    <button onclick="openWhatsAppQueue()" class="px-4 py-2 rounded-xl text-xs font-bold bg-teal-600 text-white">Coda Tutti</button>
+                    <button onclick="downloadCardPNG()" class="px-4 py-2 rounded-xl text-xs font-bold bg-todis-green text-white">Salva PNG</button>
+                </div>
+            </div>
+
+            <div class="flex justify-center">
+                <div id="employeeCard" class="w-full max-w-[400px] bg-white rounded-3xl shadow-lg border border-gray-200 overflow-hidden">
+                    <div class="bg-todis-green text-white px-6 py-5">
+                        <p id="cardStore" class="text-xs font-bold uppercase text-green-100">TODIS #142</p>
+                        <h2 id="cardName" class="text-xl font-extrabold mt-0.5">-</h2>
+                        <p id="cardMeta" class="text-xs text-green-100 mt-1">-</p>
+                    </div>
+                    <div id="cardDays" class="p-4 space-y-2 bg-gray-50"></div>
+                    <div class="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
+                        <span class="text-xs font-bold text-gray-500">Totale</span>
+                        <span id="cardTotal" class="text-base font-extrabold text-todis-green tabular-nums">0h</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-200 space-y-3">
+                <h3 class="text-sm font-extrabold text-gray-900">Banca Ore Mensile (<span id="bankMonthLabel"></span>)</h3>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm border-collapse">
+                        <thead>
+                            <tr class="bg-gray-50 border-b text-[11px] font-bold text-gray-500 uppercase">
+                                <th class="py-2.5 px-4 text-left">Dipendente</th>
+                                <th class="py-2.5 px-3 text-right">Lavorate</th>
+                                <th class="py-2.5 px-3 text-right">Target</th>
+                                <th class="py-2.5 px-3 text-right">Saldo Mese</th>
+                                <th class="py-2.5 px-4 text-right">Rettifica</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bankBody" class="divide-y divide-gray-100"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- VIEW 3: DIPENDENTI -->
+        <section id="view-employees" class="hidden space-y-4">
+            <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-extrabold">Dipendenti</h2>
+                    <p class="text-xs text-gray-500">Reparto, contratto settimanale, telefono WhatsApp, ferie annue e costo orario.</p>
+                </div>
+                <button onclick="addEmployeePrompt()" class="px-4 py-2 rounded-xl text-xs font-bold bg-todis-green text-white">+ Aggiungi</button>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-x-auto">
+                <table class="w-full text-sm border-collapse">
+                    <thead>
+                        <tr class="bg-gray-50 border-b text-[11px] font-bold text-gray-500 uppercase">
+                            <th class="py-3 px-4 text-left">Nome</th>
+                            <th class="py-3 px-3 text-left">Reparto</th>
+                            <th class="py-3 px-3 text-center">Contratto</th>
+                            <th class="py-3 px-3 text-left">Telefono WA</th>
+                            <th class="py-3 px-3 text-right">Costo/h</th>
+                            <th class="py-3 px-4 text-right">Azioni</th>
+                        </tr>
+                    </thead>
+                    <tbody id="empBody" class="divide-y divide-gray-100"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- VIEW 4: CASSA & FLUSSO -->
+        <section id="view-cash" class="hidden space-y-5">
+            <div id="cashLockGate" class="hidden bg-white rounded-2xl p-8 shadow-sm border border-gray-200 max-w-md mx-auto text-center space-y-3">
+                <h2 class="text-base font-extrabold">Cassa Protetta da PIN</h2>
+                <input type="password" inputmode="numeric" id="cashGatePin" placeholder="PIN Cassa" class="w-full text-center tracking-widest px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl">
+                <button onclick="unlockCashGate()" class="w-full py-2.5 rounded-xl bg-todis-green text-white text-sm font-bold">Sblocca</button>
+            </div>
+
+            <div id="cashPanel" class="space-y-5">
+                <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+                        <p class="text-[10px] font-bold text-gray-500 uppercase">Entrate Mese</p>
+                        <p id="cashIncomeKpi" class="text-xl font-extrabold text-emerald-600 tabular-nums mt-1">€ 0,00</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+                        <p class="text-[10px] font-bold text-gray-500 uppercase">Uscite Fisse</p>
+                        <p id="cashFixedKpi" class="text-xl font-extrabold text-amber-600 tabular-nums mt-1">€ 0,00</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+                        <p class="text-[10px] font-bold text-gray-500 uppercase">Variabili + Staff</p>
+                        <p id="cashVarStaffKpi" class="text-xl font-extrabold text-rose-600 tabular-nums mt-1">€ 0,00</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+                        <div class="flex items-center justify-between">
+                            <p class="text-[10px] font-bold text-gray-500 uppercase">% Staff / Incassi</p>
+                            <span id="staffRatioBadge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">-</span>
+                        </div>
+                        <p id="staffRatioKpi" class="text-xl font-extrabold text-indigo-700 tabular-nums mt-1">0,0%</p>
+                        <div class="flex items-center gap-1 mt-1 text-[10px] text-gray-500">
+                            <input type="number" step="0.5" id="targetMin" onchange="saveStaffTarget()" class="w-11 px-1 py-0.5 border rounded text-center font-bold">
+                            <span>-</span>
+                            <input type="number" step="0.5" id="targetMax" onchange="saveStaffTarget()" class="w-11 px-1 py-0.5 border rounded text-center font-bold">
+                            <span>%</span>
+                        </div>
+                    </div>
+                    <div class="col-span-2 lg:col-span-1 bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+                        <p class="text-[10px] font-bold text-gray-500 uppercase">Saldo Mese</p>
+                        <p id="cashNetKpi" class="text-xl font-extrabold text-todis-green tabular-nums mt-1">€ 0,00</p>
+                    </div>
+                </div>
+
+                <!-- Chiusura Cassa Giornaliera Rapida -->
+                <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-200 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="text-sm font-extrabold">Chiusura Cassa Giornaliera Rapida</h3>
+                        <div class="flex gap-2 text-xs font-extrabold tabular-nums">
+                            <span class="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-800">Lordo: <span id="closeGross">€ 0,00</span></span>
+                            <span id="closeDiff" class="px-3 py-1 rounded-xl bg-gray-100 text-gray-700">Diff: € 0,00</span>
+                        </div>
+                    </div>
+                    <form onsubmit="saveDailyClosing(event)" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 items-end">
+                        <input type="date" id="closeDate" required class="px-2.5 py-2 bg-gray-50 border rounded-xl text-xs font-semibold">
+                        <input type="number" step="0.01" min="0" id="closeCash" oninput="updateClosingPreview()" placeholder="Contanti €" class="px-2.5 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <input type="number" step="0.01" min="0" id="closePos" oninput="updateClosingPreview()" placeholder="POS €" class="px-2.5 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <input type="number" step="0.01" min="0" id="closeVouchers" oninput="updateClosingPreview()" placeholder="Buoni €" class="px-2.5 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <input type="number" step="0.01" min="0" id="closeExpected" oninput="updateClosingPreview()" placeholder="Atteso €" class="px-2.5 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <input type="text" id="closeNote" placeholder="Note" class="px-2.5 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <button type="submit" class="py-2 px-3 rounded-xl bg-todis-green text-white text-xs font-bold">Registra</button>
+                    </form>
+                    <label class="inline-flex items-center gap-2 text-xs text-gray-600 font-semibold">
+                        <input type="checkbox" id="closeRegisterIncome" checked> Registra l'incasso lordo tra le Entrate
+                    </label>
+                    <div id="closingsList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"></div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div class="lg:col-span-2 bg-white rounded-2xl p-5 shadow-sm border border-gray-200 h-64 relative">
+                        <canvas id="cashChart"></canvas>
+                    </div>
+                    <form onsubmit="addCashTx(event)" class="bg-white rounded-2xl p-5 shadow-sm border border-gray-200 space-y-2.5">
+                        <h3 class="text-sm font-extrabold">Nuovo Movimento</h3>
+                        <select id="txType" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-xs font-bold">
+                            <option value="income">Entrata</option>
+                            <option value="variable">Uscita Variabile</option>
+                            <option value="fixed">Uscita Fissa Mensile</option>
+                        </select>
+                        <input type="date" id="txDate" required class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <input type="number" step="0.01" min="0" id="txAmount" required placeholder="Importo €" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <input type="text" id="txNote" placeholder="Descrizione" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-xs">
+                        <button type="submit" class="w-full py-2.5 rounded-xl bg-todis-green text-white text-xs font-bold">Salva Movimento</button>
+                    </form>
+                </div>
+
+                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-x-auto">
+                    <table class="w-full text-sm border-collapse">
+                        <thead>
+                            <tr class="bg-gray-50 border-b text-[11px] font-bold text-gray-500 uppercase">
+                                <th class="py-2.5 px-4 text-left">Data</th>
+                                <th class="py-2.5 px-3 text-left">Tipo</th>
+                                <th class="py-2.5 px-3 text-left">Nota</th>
+                                <th class="py-2.5 px-3 text-right">Importo</th>
+                                <th class="py-2.5 px-4 text-right">Azioni</th>
+                            </tr>
+                        </thead>
+                        <tbody id="txBody" class="divide-y divide-gray-100"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- VIEW 5: SETUP, PIN & AUDIT -->
+        <section id="view-backup" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-200 space-y-4">
+                <h2 class="text-base font-extrabold">Impostazioni &amp; PIN Separati</h2>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1">Punto Vendita</label>
+                        <input type="text" id="setStore" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1">Operatore</label>
+                        <input type="text" id="setOperator" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1">Nuovo PIN Turni</label>
+                        <input type="password" inputmode="numeric" id="setShiftPin" placeholder="Opzionale" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1">Nuovo PIN Cassa</label>
+                        <input type="password" inputmode="numeric" id="setCashPin" placeholder="Opzionale" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm">
+                    </div>
+                </div>
+                <button onclick="saveSettings()" class="w-full py-2.5 rounded-xl bg-todis-green text-white text-sm font-bold">Salva Impostazioni</button>
+
+                <div class="pt-4 border-t space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-sm font-extrabold">Tipi di Turno Personalizzabili</h3>
+                        <button onclick="addCustomShiftType()" class="px-3 py-1.5 rounded-xl bg-todis-orange text-white text-xs font-bold">+ Tipo Turno</button>
+                    </div>
+                    <div id="shiftTypesList" class="space-y-2"></div>
+                </div>
+
+                <div class="pt-4 border-t flex flex-wrap gap-2">
+                    <button onclick="exportBackupJSON()" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold">Esporta JSON</button>
+                    <label class="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold cursor-pointer">
+                        Importa JSON <input type="file" accept=".json" onchange="importBackupJSON(event)" class="hidden">
+                    </label>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-200 space-y-3">
+                <h2 class="text-base font-extrabold">Registro Audit</h2>
+                <div id="auditLogList" class="space-y-2 max-h-[520px] overflow-y-auto custom-scrollbar text-xs"></div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Modale Turno + Trova Sostituto in 1 clic -->
+    <div id="shiftModal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h3 id="shiftModalTitle" class="text-base font-extrabold">Modifica Turno</h3>
+                    <p id="shiftModalSub" class="text-xs text-gray-500"></p>
+                </div>
+                <button onclick="closeShiftModal()" class="p-1.5 rounded-lg hover:bg-gray-100"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+            <div id="shiftModalOptions" class="grid grid-cols-2 gap-2"></div>
+            <div class="pt-2 border-t space-y-2">
+                <p class="text-[11px] font-bold text-gray-500 uppercase">Trova Sostituto (1 clic)</p>
+                <div class="flex gap-2">
+                    <button onclick="markAbsentAndFindSub('ML')" class="flex-1 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200">Malattia + Sostituto</button>
+                    <button onclick="markAbsentAndFindSub('F')" class="flex-1 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold border border-purple-200">Ferie + Sostituto</button>
+                </div>
+                <div id="substituteCandidates" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modale Orari Mattina / Pomeriggio / Spezzato -->
+    <div id="hoursModal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h3 class="text-base font-extrabold">Orari Turni Base</h3>
+                    <p class="text-xs text-gray-500">Modifica gli orari e le ore di Mattina, Pomeriggio e Spezzato.</p>
+                </div>
+                <button onclick="closeHoursModal()" class="p-1.5 rounded-lg hover:bg-gray-100">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <form onsubmit="saveBaseShiftHours(event)" class="space-y-3 text-xs">
+                <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                    <p class="font-extrabold text-emerald-900">Mattina (M)</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <input type="text" id="editTimeM" required placeholder="07:30-13:30" class="col-span-2 px-2.5 py-2 bg-white border border-emerald-200 rounded-xl font-semibold">
+                        <input type="number" step="0.5" min="0" id="editHoursM" required placeholder="Ore" class="px-2.5 py-2 bg-white border border-emerald-200 rounded-xl font-bold text-right">
+                    </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 space-y-2">
+                    <p class="font-extrabold text-blue-900">Pomeriggio (P)</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <input type="text" id="editTimeP" required placeholder="14:00-20:00" class="col-span-2 px-2.5 py-2 bg-white border border-blue-200 rounded-xl font-semibold">
+                        <input type="number" step="0.5" min="0" id="editHoursP" required placeholder="Ore" class="px-2.5 py-2 bg-white border border-blue-200 rounded-xl font-bold text-right">
+                    </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-orange-50 border border-orange-200 space-y-2">
+                    <p class="font-extrabold text-orange-900">Spezzato (S)</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <input type="text" id="editTimeS" required placeholder="08:30-13:00 / 16:00-19:30" class="col-span-2 px-2.5 py-2 bg-white border border-orange-200 rounded-xl font-semibold">
+                        <input type="number" step="0.5" min="0" id="editHoursS" required placeholder="Ore" class="px-2.5 py-2 bg-white border border-orange-200 rounded-xl font-bold text-right">
+                    </div>
+                </div>
+
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-todis-green hover:bg-todis-greenDark text-white text-sm font-bold">
+                    Salva Orari e Aggiorna Griglia
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const STORAGE_KEY = 'todis_turni_cassa_v2';
+        const DAYS = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+
+        const DEFAULT_SHIFT_TYPES = [
+            { code: 'M', label: 'Mattina', time: '07:30-13:30', hours: 6, slot: 'morning', color: 'bg-emerald-100 text-emerald-900 border-emerald-200' },
+            { code: 'P', label: 'Pomeriggio', time: '14:00-20:00', hours: 6, slot: 'afternoon', color: 'bg-blue-100 text-blue-900 border-blue-200' },
+            { code: 'S', label: 'Spezzato', time: '08:30-13:00 / 16:00-19:30', hours: 8, slot: 'split', color: 'bg-orange-100 text-orange-900 border-orange-200' },
+            { code: 'R', label: 'Riposo', time: 'Riposo', hours: 0, slot: 'rest', color: 'bg-gray-100 text-gray-600 border-gray-200' },
+            { code: 'F', label: 'Ferie', time: 'Ferie', hours: 0, slot: 'leave', color: 'bg-purple-100 text-purple-900 border-purple-200' },
+            { code: 'ML', label: 'Malattia', time: 'Malattia', hours: 0, slot: 'sick', color: 'bg-rose-100 text-rose-900 border-rose-200' }
+        ];
+
+        function createDefaultState() {
+            return {
+                settings: {
+                    storeName: 'Todis #142',
+                    operator: 'Responsabile',
+                    shiftPinHash: '',
+                    cashPinHash: '',
+                    staffTargetMinPct: 10,
+                    staffTargetMaxPct: 12,
+                    shiftTypes: structuredClone(DEFAULT_SHIFT_TYPES)
+                },
+                employees: [
+                    { id: 'e1', name: 'Giulia Conti', dept: 'Cassa', contractHours: 40, phone: '393330000001', hourlyRate: 14.5, annualLeaveDays: 26, bankAdjustments: {} },
+                    { id: 'e2', name: 'Marco Bellini', dept: 'Ortofrutta', contractHours: 40, phone: '393330000002', hourlyRate: 14.0, annualLeaveDays: 26, bankAdjustments: {} },
+                    { id: 'e3', name: 'Sara Ferretti', dept: 'Cassa', contractHours: 30, phone: '393330000003', hourlyRate: 13.8, annualLeaveDays: 26, bankAdjustments: {} },
+                    { id: 'e4', name: 'Luca Rinaldi', dept: 'Macelleria', contractHours: 40, phone: '393330000004', hourlyRate: 15.2, annualLeaveDays: 26, bankAdjustments: {} }
+                ],
+                schedules: {},
+                leaveMap: {},
+                templates: {},
+                cash: {
+                    transactions: [],
+                    dailyClosings: []
+                },
+                auditLog: []
+            };
+        }
+
+        let state = loadState();
+        let currentWeekKey = getISOWeekKey(new Date());
+        let currentGridTab = 'week';
+        let currentGridMode = 'edit';
+        let selectedCell = null;
+        let undoStack = [];
+        let cashUnlocked = !state.settings.cashPinHash;
+        let leaveMonthDate = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+        let modalContext = null;
+        let cashChartInstance = null;
+
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return createDefaultState();
+                const parsed = JSON.parse(raw);
+                const def = createDefaultState();
+                return {
+                    ...def,
+                    ...parsed,
+                    settings: {
+                        ...def.settings,
+                        ...(parsed.settings || {}),
+                        shiftTypes: parsed.settings?.shiftTypes?.length ? parsed.settings.shiftTypes : def.settings.shiftTypes
+                    },
+                    cash: { ...def.cash, ...(parsed.cash || {}) }
+                };
+            } catch {
+                return createDefaultState();
+            }
+        }
+
+        function saveState() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        }
+
+        function logAudit(action, detail) {
+            state.auditLog.unshift({
+                ts: new Date().toISOString(),
+                actor: state.settings.operator || 'Responsabile',
+                action,
+                detail
+            });
+            state.auditLog = state.auditLog.slice(0, 200);
+        }
+
+        function toast(msg, type = 'info') {
+            const el = document.createElement('div');
+            const bg = type === 'error' ? 'bg-rose-600' : type === 'success' ? 'bg-todis-green' : 'bg-gray-900';
+            el.className = `${bg} text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg`;
+            el.textContent = msg;
+            document.getElementById('toastContainer').appendChild(el);
+            setTimeout(() => el.remove(), 2800);
+        }
+
+        async function hashPin(pin) {
+            if (!pin) return '';
+            if (window.crypto?.subtle) {
+                const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pin));
+                return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+            }
+            return btoa(unescape(encodeURIComponent(pin)));
+        }
+
+        function getISOWeekKey(date) {
+            const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+            const dayNum = d.getUTCDay() || 7;
+            d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+            const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+            const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+            return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+        }
+
+        function getWeekDates(weekKey) {
+            const [y, w] = weekKey.split('-W').map(Number);
+            const simple = new Date(Date.UTC(y, 0, 1 + (w - 1) * 7));
+            const dow = simple.getUTCDay();
+            const monday = new Date(simple);
+            if (dow <= 4) monday.setUTCDate(simple.getUTCDate() - simple.getUTCDay() + 1);
+            else monday.setUTCDate(simple.getUTCDate() + 8 - simple.getUTCDay());
+            return Array.from({ length: 7 }, (_, i) => {
+                const dt = new Date(monday);
+                dt.setUTCDate(monday.getUTCDate() + i);
+                return dt.toISOString().slice(0, 10);
+            });
+        }
+
+        function ensureWeekSchedule(weekKey) {
+            if (!state.schedules[weekKey]) {
+                state.schedules[weekKey] = { locked: false, cells: {} };
+            }
+            for (const emp of state.employees) {
+                if (!state.schedules[weekKey].cells[emp.id]) {
+                    state.schedules[weekKey].cells[emp.id] = Array.from({ length: 7 }, (_, i) => i === 6 ? 'R' : (i % 2 === 0 ? 'M' : 'P'));
+                }
+            }
+            return state.schedules[weekKey];
+        }
+
+        function getShiftMeta(code) {
+            return state.settings.shiftTypes.find(s => s.code === code) || {
+                code, label: code, time: 'Custom', hours: 6, slot: 'custom', color: 'bg-indigo-100 text-indigo-900 border-indigo-200'
+            };
+        }
+
+        function formatCellTimeDisplay(meta) {
+            if (meta.slot === 'rest' || meta.slot === 'leave' || meta.slot === 'sick') {
+                return `<div class="leading-tight">${meta.label}</div>`;
+            }
+            if (meta.time && meta.time.includes('/')) {
+                const parts = meta.time.split('/').map(p => p.trim());
+                return parts.map(part => `<div class="leading-tight whitespace-nowrap">${part}</div>`).join('');
+            }
+            return `<div class="leading-tight whitespace-nowrap">${meta.time || meta.label}</div>`;
+        }
+
+        function fmtEur(n) {
+            return new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(Number(n || 0));
+        }
+
+        function switchView(viewName) {
+            for (const sec of document.querySelectorAll('main > section')) sec.classList.add('hidden');
+            document.getElementById(`view-${viewName}`).classList.remove('hidden');
+            document.querySelectorAll('.nav-btn').forEach(b => {
+                b.className = 'nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25';
+            });
+            document.getElementById(`nav-${viewName}`).className = 'nav-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-todis-green';
+            if (viewName === 'grid') renderGrid();
+            if (viewName === 'history') renderHistoryView();
+            if (viewName === 'employees') renderEmployees();
+            if (viewName === 'cash') renderCashView();
+            if (viewName === 'backup') renderSettingsView();
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function setGridTab(tab) {
+            currentGridTab = tab;
+            ['week', 'today', 'leave'].forEach(t => {
+                document.getElementById(`grid-tab-${t}`).classList.toggle('hidden', t !== tab);
+                document.getElementById(`gridTab-${t}`).className = t === tab
+                    ? 'px-3.5 py-2 rounded-xl text-xs font-bold bg-todis-green text-white'
+                    : 'px-3.5 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-700';
+            });
+            if (tab === 'week') renderGrid();
+            if (tab === 'today') renderTodayTab();
+            if (tab === 'leave') renderLeavePlanner();
+        }
+
+        function setGridMode(mode) {
+            currentGridMode = mode;
+            selectedCell = null;
+            ['edit', 'swap', 'copy'].forEach(m => {
+                document.getElementById(`mode-${m}`).className = m === mode
+                    ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-white text-todis-green shadow-sm'
+                    : 'px-2.5 py-1 rounded-lg text-xs font-bold text-gray-600';
+            });
+            renderGrid();
+        }
+
+        function changeWeek(delta) {
+            const dates = getWeekDates(currentWeekKey);
+            const d = new Date(dates[0] + 'T12:00:00Z');
+            d.setUTCDate(d.getUTCDate() + delta * 7);
+            currentWeekKey = getISOWeekKey(d);
+            renderGrid();
+        }
+
+        function setWeekFromInput(val) {
+            if (val) { currentWeekKey = val; renderGrid(); }
+        }
+
+        function toggleWeekLock() {
+            const wk = ensureWeekSchedule(currentWeekKey);
+            wk.locked = !wk.locked;
+            logAudit('LOCK_WEEK', `${currentWeekKey}: ${wk.locked ? 'bloccata' : 'sbloccata'}`);
+            saveState();
+            renderGrid();
+        }
+
+        function pushUndo(empId, dayIdx, prevCode) {
+            undoStack.push({ weekKey: currentWeekKey, empId, dayIdx, prevCode });
+            document.getElementById('btnUndo').disabled = undoStack.length === 0;
+        }
+
+        function undoLastAction() {
+            const last = undoStack.pop();
+            if (!last) return;
+            const wk = ensureWeekSchedule(last.weekKey);
+            wk.cells[last.empId][last.dayIdx] = last.prevCode;
+            logAudit('UNDO', `${last.weekKey} ${last.empId} ${DAYS[last.dayIdx]}`);
+            saveState();
+            document.getElementById('btnUndo').disabled = undoStack.length === 0;
+            renderGrid();
+        }
+
+        function autoGenerateWeek() {
+            const wk = ensureWeekSchedule(currentWeekKey);
+            if (wk.locked) return toast('Settimana bloccata', 'error');
+            const dates = getWeekDates(currentWeekKey);
+            state.employees.forEach((emp, idx) => {
+                const restDay = (idx * 2 + 1) % 7;
+                wk.cells[emp.id] = DAYS.map((_, d) => {
+                    const leave = state.leaveMap[`${emp.id}_${dates[d]}`];
+                    if (leave) return leave;
+                    if (d === restDay) return 'R';
+                    if (d === 6) return 'M';
+                    return (d + idx) % 2 === 0 ? 'M' : 'P';
+                });
+            });
+            logAudit('AUTO_GEN', currentWeekKey);
+            saveState();
+            renderGrid();
+            toast('Turni generati', 'success');
+        }
+
+        function saveCurrentWeekTemplate() {
+            const name = prompt('Nome modello settimana:', 'Standard Negozio');
+            if (!name) return;
+            const wk = ensureWeekSchedule(currentWeekKey);
+            state.templates[name] = structuredClone(wk.cells);
+            saveState();
+            toast(`Modello "${name}" salvato`, 'success');
+        }
+
+        function applySavedTemplate() {
+            const names = Object.keys(state.templates);
+            if (!names.length) return toast('Nessun modello salvato', 'error');
+            const name = prompt(`Modelli disponibili: ${names.join(', ')}`, names[0]);
+            if (!name || !state.templates[name]) return;
+            const wk = ensureWeekSchedule(currentWeekKey);
+            if (wk.locked) return toast('Settimana bloccata', 'error');
+            wk.cells = structuredClone(state.templates[name]);
+            saveState();
+            renderGrid();
+            toast(`Modello "${name}" applicato`, 'success');
+        }
+
+        function renderGrid() {
+            document.getElementById('headerStoreTitle').textContent = `${state.settings.storeName} — Turni & Cassa`;
+            document.getElementById('weekInput').value = currentWeekKey;
+            const dates = getWeekDates(currentWeekKey);
+            document.getElementById('weekDatesLabel').textContent = `${dates[0]} → ${dates[6]}`;
+            const wk = ensureWeekSchedule(currentWeekKey);
+            document.getElementById('btnWeekLock').textContent = wk.locked ? 'Sblocca sett.' : 'Blocca sett.';
+
+            const tbody = document.getElementById('scheduleBody');
+            tbody.innerHTML = '';
+
+            let totalHours = 0;
+            let workingToday = 0;
+            let cashSlotsOk = 0;
+            const conflicts = [];
+
+            for (let d = 0; d < 7; d++) {
+                const cashMorning = state.employees.filter(e => e.dept === 'Cassa' && getShiftMeta(wk.cells[e.id]?.[d]).slot === 'morning').length;
+                const cashAfternoon = state.employees.filter(e => e.dept === 'Cassa' && getShiftMeta(wk.cells[e.id]?.[d]).slot === 'afternoon').length;
+                if (cashMorning >= 1) cashSlotsOk++;
+                else conflicts.push(`${DAYS[d]} mattina: copertura Cassa insufficiente`);
+                if (cashAfternoon >= 1) cashSlotsOk++;
+                else conflicts.push(`${DAYS[d]} pomeriggio: copertura Cassa insufficiente`);
+            }
+
+            const todayIdx = new Date().getDay() === 0 ? 6 : new Date().getDay() - 1;
+
+            for (const emp of state.employees) {
+                const row = wk.cells[emp.id];
+                const empHours = row.reduce((acc, code) => acc + getShiftMeta(code).hours, 0);
+                totalHours += empHours;
+                const todayMeta = getShiftMeta(row[todayIdx]);
+                if (todayMeta.hours > 0) workingToday++;
+                if (empHours > emp.contractHours) conflicts.push(`${emp.name}: ${empHours}h / ${emp.contractHours}h contratto`);
+
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="py-2.5 px-4 sticky left-0 bg-white z-10 border-r border-gray-200">
+                        <div class="font-bold text-sm text-gray-900">${emp.name}</div>
+                        <div class="text-[11px] text-gray-500">${emp.dept} • <span class="font-bold text-todis-green tabular-nums">${empHours}h</span>/${emp.contractHours}h</div>
+                    </td>
+                    ${row.map((code, d) => {
+                        const meta = getShiftMeta(code);
+                        const isSel = selectedCell && selectedCell.empId === emp.id && selectedCell.dayIdx === d;
+                        return `
+                            <td class="p-1.5 text-center">
+                                <button draggable="${!wk.locked}"
+                                    ondragstart="onCellDragStart(event,'${emp.id}',${d})"
+                                    ondragover="onCellDragOver(event)"
+                                    ondrop="onCellDrop(event,'${emp.id}',${d})"
+                                    onclick="onCellClick('${emp.id}',${d})"
+                                    class="w-full min-h-[48px] py-1.5 px-1.5 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center ${meta.color} ${isSel ? 'swap-selected' : ''}">
+                                    ${formatCellTimeDisplay(meta)}
+                                    <div class="text-[10px] opacity-75 font-medium mt-0.5">${meta.hours > 0 ? meta.hours + 'h' : '-'}</div>
+                                </button>
+                            </td>`;
+                    }).join('')}
+                `;
+                tbody.appendChild(tr);
+            }
+
+            document.getElementById('kpiHours').textContent = `${totalHours}h`;
+            document.getElementById('kpiWorking').textContent = String(workingToday);
+            document.getElementById('kpiCashCov').textContent = `${cashSlotsOk}/14`;
+            document.getElementById('kpiAlerts').textContent = String(conflicts.length);
+
+            const cBox = document.getElementById('conflictsBox');
+            const cList = document.getElementById('conflictsList');
+            if (conflicts.length) {
+                cBox.classList.remove('hidden');
+                cList.innerHTML = conflicts.map(c => `<li>${c}</li>`).join('');
+            } else {
+                cBox.classList.add('hidden');
+            }
+        }
+
+        let dragSrc = null;
+        function onCellDragStart(ev, empId, dayIdx) {
+            dragSrc = { empId, dayIdx };
+            ev.dataTransfer.effectAllowed = 'move';
+        }
+        function onCellDragOver(ev) {
+            ev.preventDefault();
+            ev.currentTarget.classList.add('drag-over');
+        }
+        function onCellDrop(ev, empId, dayIdx) {
+            ev.preventDefault();
+            ev.currentTarget.classList.remove('drag-over');
+            if (!dragSrc) return;
+            swapCells(dragSrc.empId, dragSrc.dayIdx, empId, dayIdx);
+            dragSrc = null;
+        }
+
+        function swapCells(empA, dayA, empB, dayB) {
+            const wk = ensureWeekSchedule(currentWeekKey);
+            if (wk.locked) return toast('Settimana bloccata', 'error');
+            const codeA = wk.cells[empA][dayA];
+            const codeB = wk.cells[empB][dayB];
+            pushUndo(empA, dayA, codeA);
+            pushUndo(empB, dayB, codeB);
+            wk.cells[empA][dayA] = codeB;
+            wk.cells[empB][dayB] = codeA;
+            logAudit('SWAP_SHIFT', `${currentWeekKey}: ${empA}@${DAYS[dayA]} <-> ${empB}@${DAYS[dayB]}`);
+            saveState();
+            renderGrid();
+        }
+
+        function onCellClick(empId, dayIdx) {
+            const wk = ensureWeekSchedule(currentWeekKey);
+            if (wk.locked) return toast('Settimana bloccata', 'error');
+            if (currentGridMode === 'swap') {
+                if (!selectedCell) { selectedCell = { empId, dayIdx }; return renderGrid(); }
+                swapCells(selectedCell.empId, selectedCell.dayIdx, empId, dayIdx);
+                selectedCell = null;
+                return;
+            }
+            if (currentGridMode === 'copy') {
+                if (!selectedCell) { selectedCell = { empId, dayIdx }; return toast('Turno copiato: clicca destinazione'); }
+                const code = wk.cells[selectedCell.empId][selectedCell.dayIdx];
+                pushUndo(empId, dayIdx, wk.cells[empId][dayIdx]);
+                wk.cells[empId][dayIdx] = code;
+                saveState();
+                renderGrid();
+                return;
+            }
+            openShiftModal(empId, dayIdx);
+        }
+
+        function openShiftModal(empId, dayIdx) {
+            modalContext = { empId, dayIdx };
+            const emp = state.employees.find(e => e.id === empId);
+            const wk = ensureWeekSchedule(currentWeekKey);
+            const currentCode = wk.cells[empId][dayIdx];
+            document.getElementById('shiftModalTitle').textContent = `${emp.name} — ${DAYS[dayIdx]}`;
+            document.getElementById('shiftModalSub').textContent = `${emp.dept} • Attuale: ${currentCode}`;
+            document.getElementById('shiftModalOptions').innerHTML = state.settings.shiftTypes.map(st => `
+                <button onclick="applyShiftCode('${st.code}')" class="p-2.5 rounded-xl border text-left text-xs font-bold ${st.color}">
+                    <div>${st.code} — ${st.label}</div>
+                    <div class="text-[10px] opacity-80">${st.time} (${st.hours}h)</div>
+                </button>
+            `).join('');
+            renderSubstituteCandidates(empId, dayIdx, '');
+            const m = document.getElementById('shiftModal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function closeShiftModal() {
+            const m = document.getElementById('shiftModal');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+
+        function applyShiftCode(code) {
+            if (!modalContext) return;
+            const { empId, dayIdx } = modalContext;
+            const wk = ensureWeekSchedule(currentWeekKey);
+            pushUndo(empId, dayIdx, wk.cells[empId][dayIdx]);
+            wk.cells[empId][dayIdx] = code;
+            logAudit('EDIT_SHIFT', `${currentWeekKey} ${empId} ${DAYS[dayIdx]} -> ${code}`);
+            saveState();
+            closeShiftModal();
+            renderGrid();
+        }
+
+        function markAbsentAndFindSub(absenceCode) {
+            if (!modalContext) return;
+            const { empId, dayIdx } = modalContext;
+            const wk = ensureWeekSchedule(currentWeekKey);
+            const absentShift = wk.cells[empId][dayIdx];
+            pushUndo(empId, dayIdx, absentShift);
+            wk.cells[empId][dayIdx] = absenceCode;
+            saveState();
+            renderSubstituteCandidates(empId, dayIdx, absentShift);
+            renderGrid();
+        }
+
+        function renderSubstituteCandidates(absentEmpId, dayIdx, neededCode) {
+            const absentEmp = state.employees.find(e => e.id === absentEmpId);
+            const wk = ensureWeekSchedule(currentWeekKey);
+            const candidates = state.employees
+                .filter(e => e.id !== absentEmpId)
+                .map(e => {
+                    const code = wk.cells[e.id][dayIdx];
+                    const weekHours = wk.cells[e.id].reduce((s, c) => s + getShiftMeta(c).hours, 0);
+                    let score = 0;
+                    if (e.dept === absentEmp.dept) score += 30;
+                    if (code === 'R') score += 25;
+                    if (code === 'F' || code === 'ML') score -= 100;
+                    if (weekHours + 6 <= e.contractHours) score += 15;
+                    return { emp: e, code, weekHours, score };
+                })
+                .sort((a, b) => b.score - a.score);
+
+            document.getElementById('substituteCandidates').innerHTML = candidates.map(c => `
+                <div class="flex items-center justify-between p-2 rounded-xl bg-gray-50 border text-xs">
+                    <div>
+                        <span class="font-bold">${c.emp.name}</span>
+                        <span class="text-gray-500">(${c.emp.dept} • ${c.code} • ${c.weekHours}h/${c.emp.contractHours}h)</span>
+                    </div>
+                    <button onclick="assignSubstitute('${c.emp.id}', ${dayIdx}, '${neededCode || 'M'}')" class="px-2.5 py-1 rounded-lg bg-todis-green text-white font-bold">Assegna</button>
+                </div>
+            `).join('');
+        }
+
+        function assignSubstitute(subEmpId, dayIdx, code) {
+            const wk = ensureWeekSchedule(currentWeekKey);
+            pushUndo(subEmpId, dayIdx, wk.cells[subEmpId][dayIdx]);
+            wk.cells[subEmpId][dayIdx] = code;
+            logAudit('SUBSTITUTE', `${currentWeekKey} ${subEmpId} ${DAYS[dayIdx]} <- ${code}`);
+            saveState();
+            closeShiftModal();
+            renderGrid();
+            toast('Sostituto assegnato', 'success');
+        }
+
+        function openHoursModal() {
+            const m = getShiftMeta('M');
+            const p = getShiftMeta('P');
+            const s = getShiftMeta('S');
+            document.getElementById('editTimeM').value = m.time;
+            document.getElementById('editHoursM').value = m.hours;
+            document.getElementById('editTimeP').value = p.time;
+            document.getElementById('editHoursP').value = p.hours;
+            document.getElementById('editTimeS').value = s.time;
+            document.getElementById('editHoursS').value = s.hours;
+            const modal = document.getElementById('hoursModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function closeHoursModal() {
+            const modal = document.getElementById('hoursModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveBaseShiftHours(ev) {
+            ev.preventDefault();
+            const updates = [
+                { code: 'M', time: document.getElementById('editTimeM').value.trim(), hours: Number(document.getElementById('editHoursM').value || 0) },
+                { code: 'P', time: document.getElementById('editTimeP').value.trim(), hours: Number(document.getElementById('editHoursP').value || 0) },
+                { code: 'S', time: document.getElementById('editTimeS').value.trim(), hours: Number(document.getElementById('editHoursS').value || 0) }
+            ];
+            for (const u of updates) {
+                const st = state.settings.shiftTypes.find(x => x.code === u.code);
+                if (st) {
+                    st.time = u.time;
+                    st.hours = u.hours;
+                }
+            }
+            logAudit('UPDATE_HOURS', updates.map(u => `${u.code}: ${u.time} (${u.hours}h)`).join(' | '));
+            saveState();
+            closeHoursModal();
+            renderGrid();
+            if (!document.getElementById('view-history').classList.contains('hidden')) renderHistoryView();
+            if (!document.getElementById('view-backup').classList.contains('hidden')) renderSettingsView();
+            toast('Orari M, P e S aggiornati', 'success');
+        }
+
+        function renderTodayTab() {
+            const inp = document.getElementById('todayDateInput');
+            if (!inp.value) inp.value = new Date().toISOString().slice(0, 10);
+            const d = new Date(inp.value + 'T12:00:00Z');
+            const wkKey = getISOWeekKey(d);
+            const dates = getWeekDates(wkKey);
+            const dayIdx = Math.max(0, dates.indexOf(inp.value));
+            const wk = ensureWeekSchedule(wkKey);
+
+            const cols = { morning: [], afternoon: [], split: [], off: [] };
+            const deptCounts = {};
+            for (const emp of state.employees) {
+                const code = wk.cells[emp.id][dayIdx];
+                const meta = getShiftMeta(code);
+                if (meta.hours > 0) deptCounts[emp.dept] = (deptCounts[emp.dept] || 0) + 1;
+                const item = { emp, code, meta };
+                if (meta.slot === 'morning') cols.morning.push(item);
+                else if (meta.slot === 'afternoon') cols.afternoon.push(item);
+                else if (meta.slot === 'split') cols.split.push(item);
+                else cols.off.push(item);
+            }
+
+            document.getElementById('todayDeptBadges').innerHTML = Object.entries(deptCounts)
+                .map(([dept, n]) => `<span class="px-2.5 py-1 rounded-lg bg-todis-greenLight text-todis-green">${dept}: ${n}</span>`).join('');
+
+            const titles = [
+                ['Mattina', cols.morning],
+                ['Pomeriggio', cols.afternoon],
+                ['Spezzato / Custom', cols.split],
+                ['Riposo / Assenti', cols.off]
+            ];
+            document.getElementById('todayColumns').innerHTML = titles.map(([title, list]) => `
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-2">
+                    <h3 class="text-xs font-extrabold uppercase text-gray-500">${title} (${list.length})</h3>
+                    ${list.map(({ emp, code, meta }) => `
+                        <div class="p-2.5 rounded-xl border ${meta.color} flex items-center justify-between text-xs">
+                            <div>
+                                <div class="font-bold">${emp.name}</div>
+                                <div class="opacity-80">${emp.dept} • ${meta.time}</div>
+                            </div>
+                            <a href="tel:${emp.phone}" class="px-2 py-1 rounded bg-white/80 text-gray-900 font-bold">Chiama</a>
+                        </div>
+                    `).join('') || '<p class="text-xs text-gray-400">Nessuno</p>'}
+                </div>
+            `).join('');
+        }
+
+        function shiftLeaveMonth(delta) {
+            leaveMonthDate = new Date(leaveMonthDate.getFullYear(), leaveMonthDate.getMonth() + delta, 1);
+            renderLeavePlanner();
+        }
+
+        function renderLeavePlanner() {
+            const y = leaveMonthDate.getFullYear();
+            const m = leaveMonthDate.getMonth();
+            document.getElementById('leaveMonthLabel').textContent = leaveMonthDate.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+            const daysInMonth = new Date(y, m + 1, 0).getDate();
+            const dayNums = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+            const overlaps = [];
+
+            let html = `<thead><tr class="bg-gray-50 border-b"><th class="p-2 text-left sticky left-0 bg-gray-50">Dipendente</th>${dayNums.map(n => `<th class="p-1.5 text-center">${n}</th>`).join('')}</tr></thead><tbody>`;
+            for (const emp of state.employees) {
+                html += `<tr class="border-b"><td class="p-2 font-bold sticky left-0 bg-white">${emp.name} <span class="text-gray-400">(${emp.dept})</span></td>`;
+                for (const n of dayNums) {
+                    const key = `${emp.id}_${y}-${String(m + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
+                    const val = state.leaveMap[key] || '';
+                    const sameDeptAbsent = state.employees.filter(other => {
+                        if (other.dept !== emp.dept) return false;
+                        const k = `${other.id}_${y}-${String(m + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
+                        return Boolean(state.leaveMap[k]);
+                    }).length;
+                    const isOverlap = val && sameDeptAbsent >= 2;
+                    if (isOverlap) overlaps.push(`${emp.dept} giorno ${n}`);
+                    const cls = isOverlap ? 'bg-amber-200 text-amber-950 font-extrabold' : val === 'F' ? 'bg-purple-100 text-purple-800 font-bold' : val === 'ML' ? 'bg-rose-100 text-rose-800 font-bold' : 'text-gray-300';
+                    html += `<td class="p-0.5 text-center"><button onclick="cycleLeave('${key}')" class="w-6 h-6 rounded ${cls}">${val || '·'}</button></td>`;
+                }
+                html += '</tr>';
+            }
+            html += '</tbody>';
+            document.getElementById('leaveTable').innerHTML = html;
+            const uniq = [...new Set(overlaps)];
+            document.getElementById('leaveOverlapSummary').textContent = uniq.length ? `Sovrapposizioni reparto: ${uniq.join(', ')}` : 'Nessuna sovrapposizione critica';
+        }
+
+        function cycleLeave(key) {
+            const cur = state.leaveMap[key] || '';
+            const next = cur === '' ? 'F' : cur === 'F' ? 'ML' : '';
+            if (next) state.leaveMap[key] = next;
+            else delete state.leaveMap[key];
+            saveState();
+            renderLeavePlanner();
+        }
+
+        function renderHistoryView() {
+            const sel = document.getElementById('histEmpSelect');
+            if (!sel.options.length) {
+                sel.innerHTML = state.employees.map(e => `<option value="${e.id}">${e.name}</option>`).join('');
+            }
+            const emp = state.employees.find(e => e.id === sel.value) || state.employees[0];
+            if (!emp) return;
+            const wk = ensureWeekSchedule(currentWeekKey);
+            const row = wk.cells[emp.id];
+            const total = row.reduce((s, c) => s + getShiftMeta(c).hours, 0);
+            document.getElementById('cardStore').textContent = state.settings.storeName;
+            document.getElementById('cardName').textContent = emp.name;
+            document.getElementById('cardMeta').textContent = `${emp.dept} • ${currentWeekKey}`;
+            document.getElementById('cardDays').innerHTML = row.map((code, i) => {
+                const meta = getShiftMeta(code);
+                return `<div class="flex justify-between p-2.5 rounded-xl bg-white border text-xs"><span class="font-bold">${DAYS[i]}</span><span class="font-semibold">${meta.time}</span><span class="font-bold text-todis-green">${meta.hours}h</span></div>`;
+            }).join('');
+            document.getElementById('cardTotal').textContent = `${total}h`;
+
+            const monthKey = getWeekDates(currentWeekKey)[0].slice(0, 7);
+            document.getElementById('bankMonthLabel').textContent = monthKey;
+            document.getElementById('bankBody').innerHTML = state.employees.map(e => {
+                const worked = wk.cells[e.id].reduce((s, c) => s + getShiftMeta(c).hours, 0);
+                const target = e.contractHours;
+                const diff = worked - target;
+                const adj = Number(e.bankAdjustments?.[monthKey] || 0);
+                return `<tr>
+                    <td class="py-2.5 px-4 font-bold">${e.name}</td>
+                    <td class="py-2.5 px-3 text-right tabular-nums">${worked}h</td>
+                    <td class="py-2.5 px-3 text-right tabular-nums">${target}h</td>
+                    <td class="py-2.5 px-3 text-right font-bold tabular-nums ${diff >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${diff >= 0 ? '+' : ''}${diff + adj}h</td>
+                    <td class="py-2.5 px-4 text-right"><input type="number" step="0.5" value="${adj}" onchange="setBankAdj('${e.id}','${monthKey}',this.value)" class="w-20 px-2 py-1 border rounded text-right text-xs"></td>
+                </tr>`;
+            }).join('');
+        }
+
+        function setBankAdj(empId, monthKey, val) {
+            const emp = state.employees.find(e => e.id === empId);
+            if (!emp) return;
+            emp.bankAdjustments = emp.bankAdjustments || {};
+            emp.bankAdjustments[monthKey] = Number(val || 0);
+            saveState();
+            renderHistoryView();
+        }
+
+        function buildWhatsAppMessage(emp) {
+            const wk = ensureWeekSchedule(currentWeekKey);
+            const row = wk.cells[emp.id];
+            const lines = row.map((code, i) => `${DAYS[i]}: ${getShiftMeta(code).time}`).join('\n');
+            const total = row.reduce((s, c) => s + getShiftMeta(c).hours, 0);
+            const incBank = document.getElementById('waIncludeBank')?.checked;
+            const bankLine = incBank ? `\nSaldo sett. vs contratto: ${total - emp.contractHours >= 0 ? '+' : ''}${total - emp.contractHours}h` : '';
+            return `${state.settings.storeName} — Turni ${currentWeekKey}\n${emp.name}\n\n${lines}\n\nTotale: ${total}h${bankLine}`;
+        }
+
+        function sendCurrentEmployeeWhatsApp() {
+            const emp = state.employees.find(e => e.id === document.getElementById('histEmpSelect').value);
+            if (!emp) return;
+            const phone = (emp.phone || '').replace(/\D/g, '');
+            const url = `https://wa.me/${phone}?text=${encodeURIComponent(buildWhatsAppMessage(emp))}`;
+            window.open(url, '_blank', 'noopener');
+        }
+
+        function openWhatsAppQueue() {
+            for (const emp of state.employees) {
+                const phone = (emp.phone || '').replace(/\D/g, '');
+                if (!confirm(`Aprire WhatsApp per ${emp.name}?`)) break;
+                window.open(`https://wa.me/${phone}?text=${encodeURIComponent(buildWhatsAppMessage(emp))}`, '_blank', 'noopener');
+            }
+        }
+
+        async function downloadCardPNG() {
+            const canvas = await html2canvas(document.getElementById('employeeCard'), { scale: 2 });
+            const a = document.createElement('a');
+            a.href = canvas.toDataURL('image/png');
+            a.download = `turni_${currentWeekKey}.png`;
+            a.click();
+        }
+
+        async function downloadGroupPNG() {
+            const canvas = await html2canvas(document.getElementById('gridCaptureArea'), { scale: 2 });
+            const a = document.createElement('a');
+            a.href = canvas.toDataURL('image/png');
+            a.download = `griglia_${currentWeekKey}.png`;
+            a.click();
+        }
+
+        function renderEmployees() {
+            document.getElementById('empBody').innerHTML = state.employees.map(e => `
+                <tr>
+                    <td class="py-3 px-4 font-bold">${e.name}</td>
+                    <td class="py-3 px-3">${e.dept}</td>
+                    <td class="py-3 px-3 text-center tabular-nums">${e.contractHours}h</td>
+                    <td class="py-3 px-3 tabular-nums">${e.phone || '-'}</td>
+                    <td class="py-3 px-3 text-right tabular-nums">${fmtEur(e.hourlyRate)}</td>
+                    <td class="py-3 px-4 text-right"><button onclick="removeEmployee('${e.id}')" class="text-rose-600 text-xs font-bold">Rimuovi</button></td>
+                </tr>
+            `).join('');
+        }
+
+        function addEmployeePrompt() {
+            const name = prompt('Nome e cognome:');
+            if (!name) return;
+            const dept = prompt('Reparto (Cassa, Ortofrutta, Macelleria, Salumeria, Scaffali):', 'Cassa') || 'Cassa';
+            const contractHours = Number(prompt('Ore contratto settimanali:', '40') || 40);
+            const phone = prompt('Telefono WhatsApp (con prefisso 39):', '39') || '';
+            const hourlyRate = Number(prompt('Costo orario €:', '14.5') || 14.5);
+            state.employees.push({ id: 'e' + Date.now(), name, dept, contractHours, phone, hourlyRate, annualLeaveDays: 26, bankAdjustments: {} });
+            logAudit('ADD_EMP', name);
+            saveState();
+            renderEmployees();
+            renderGrid();
+        }
+
+        function removeEmployee(id) {
+            state.employees = state.employees.filter(e => e.id !== id);
+            saveState();
+            renderEmployees();
+            renderGrid();
+        }
+
+        async function unlockCashGate() {
+            const h = await hashPin(document.getElementById('cashGatePin').value);
+            if (h === state.settings.cashPinHash) { cashUnlocked = true; renderCashView(); }
+            else toast('PIN Cassa errato', 'error');
+        }
+
+        function updateClosingPreview() {
+            const cash = Number(document.getElementById('closeCash').value || 0);
+            const pos = Number(document.getElementById('closePos').value || 0);
+            const vouchers = Number(document.getElementById('closeVouchers').value || 0);
+            const expectedRaw = document.getElementById('closeExpected').value;
+            const gross = cash + pos + vouchers;
+            document.getElementById('closeGross').textContent = fmtEur(gross);
+            if (expectedRaw !== '') {
+                const diff = gross - Number(expectedRaw);
+                document.getElementById('closeDiff').textContent = `Diff: ${diff >= 0 ? '+' : ''}${fmtEur(diff)}`;
+            } else {
+                document.getElementById('closeDiff').textContent = 'Diff: -';
+            }
+        }
+
+        function saveDailyClosing(ev) {
+            ev.preventDefault();
+            const date = document.getElementById('closeDate').value;
+            const cash = Number(document.getElementById('closeCash').value || 0);
+            const pos = Number(document.getElementById('closePos').value || 0);
+            const vouchers = Number(document.getElementById('closeVouchers').value || 0);
+            const expectedRaw = document.getElementById('closeExpected').value;
+            const expected = expectedRaw === '' ? null : Number(expectedRaw);
+            const note = document.getElementById('closeNote').value.trim();
+            const gross = cash + pos + vouchers;
+            const diff = expected === null ? 0 : gross - expected;
+
+            state.cash.dailyClosings.unshift({ id: 'cl' + Date.now(), date, cash, pos, vouchers, expected, gross, diff, note });
+            if (document.getElementById('closeRegisterIncome').checked && gross > 0) {
+                state.cash.transactions.unshift({ id: 'tx' + Date.now(), type: 'income', date, amount: gross, note: `Chiusura cassa ${note}`.trim() });
+            }
+            logAudit('CLOSE_CASH', `${date}: ${fmtEur(gross)} (diff ${fmtEur(diff)})`);
+            saveState();
+            ev.target.reset();
+            document.getElementById('closeDate').value = new Date().toISOString().slice(0, 10);
+            updateClosingPreview();
+            renderCashView();
+            toast('Chiusura cassa salvata', 'success');
+        }
+
+        function addCashTx(ev) {
+            ev.preventDefault();
+            const type = document.getElementById('txType').value;
+            const date = document.getElementById('txDate').value;
+            const amount = Number(document.getElementById('txAmount').value || 0);
+            const note = document.getElementById('txNote').value.trim();
+            state.cash.transactions.unshift({ id: 'tx' + Date.now(), type, date, amount, note });
+            logAudit('CASH_TX', `${type} ${fmtEur(amount)}`);
+            saveState();
+            ev.target.reset();
+            renderCashView();
+        }
+
+        function deleteTx(id) {
+            state.cash.transactions = state.cash.transactions.filter(t => t.id !== id);
+            saveState();
+            renderCashView();
+        }
+
+        function saveStaffTarget() {
+            state.settings.staffTargetMinPct = Number(document.getElementById('targetMin').value || 10);
+            state.settings.staffTargetMaxPct = Number(document.getElementById('targetMax').value || 12);
+            saveState();
+            renderCashView();
+        }
+
+        function renderCashView() {
+            const gate = document.getElementById('cashLockGate');
+            const panel = document.getElementById('cashPanel');
+            if (state.settings.cashPinHash && !cashUnlocked) {
+                gate.classList.remove('hidden');
+                panel.classList.add('hidden');
+                return;
+            }
+            gate.classList.add('hidden');
+            panel.classList.remove('hidden');
+
+            document.getElementById('targetMin').value = state.settings.staffTargetMinPct;
+            document.getElementById('targetMax').value = state.settings.staffTargetMaxPct;
+            if (!document.getElementById('closeDate').value) document.getElementById('closeDate').value = new Date().toISOString().slice(0, 10);
+            if (!document.getElementById('txDate').value) document.getElementById('txDate').value = new Date().toISOString().slice(0, 10);
+
+            const wk = ensureWeekSchedule(currentWeekKey);
+            const monthlyStaffCost = state.employees.reduce((sum, e) => {
+                const h = wk.cells[e.id].reduce((s, c) => s + getShiftMeta(c).hours, 0);
+                return sum + h * e.hourlyRate * 4.33;
+            }, 0);
+
+            let income = 0, fixed = 0, variable = 0;
+            for (const tx of state.cash.transactions) {
+                if (tx.type === 'income') income += tx.amount;
+                else if (tx.type === 'fixed') fixed += tx.amount;
+                else variable += tx.amount;
+            }
+            const net = income - fixed - variable - monthlyStaffCost;
+            const ratio = income > 0 ? (monthlyStaffCost / income) * 100 : 0;
+
+            document.getElementById('cashIncomeKpi').textContent = fmtEur(income);
+            document.getElementById('cashFixedKpi').textContent = fmtEur(fixed);
+            document.getElementById('cashVarStaffKpi').textContent = fmtEur(variable + monthlyStaffCost);
+            document.getElementById('staffRatioKpi').textContent = `${ratio.toFixed(1)}%`;
+            document.getElementById('cashNetKpi').textContent = fmtEur(net);
+
+            const badge = document.getElementById('staffRatioBadge');
+            if (income === 0) { badge.textContent = 'N/D'; badge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600'; }
+            else if (ratio <= state.settings.staffTargetMaxPct) { badge.textContent = 'IN TARGET'; badge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800'; }
+            else { badge.textContent = 'SOPRA SOGLIA'; badge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800'; }
+
+            document.getElementById('closingsList').innerHTML = state.cash.dailyClosings.slice(0, 8).map(c => `
+                <div class="p-2.5 rounded-xl bg-gray-50 border text-xs">
+                    <div class="flex justify-between font-bold"><span>${c.date}</span><span class="tabular-nums">${fmtEur(c.gross)}</span></div>
+                    <div class="text-[11px] ${c.diff < 0 ? 'text-rose-600 font-bold' : 'text-gray-500'}">Diff: ${c.expected === null ? '-' : fmtEur(c.diff)} ${c.note ? '• ' + c.note : ''}</div>
+                </div>
+            `).join('');
+
+            document.getElementById('txBody').innerHTML = state.cash.transactions.map(tx => `
+                <tr>
+                    <td class="py-2.5 px-4 tabular-nums">${tx.date}</td>
+                    <td class="py-2.5 px-3 font-bold">${tx.type}</td>
+                    <td class="py-2.5 px-3">${tx.note || '-'}</td>
+                    <td class="py-2.5 px-3 text-right font-bold tabular-nums ${tx.type === 'income' ? 'text-emerald-700' : 'text-rose-700'}">${fmtEur(tx.amount)}</td>
+                    <td class="py-2.5 px-4 text-right"><button onclick="deleteTx('${tx.id}')" class="text-rose-600 text-xs font-bold">Elimina</button></td>
+                </tr>
+            `).join('');
+
+            const ctx = document.getElementById('cashChart').getContext('2d');
+            if (cashChartInstance) cashChartInstance.destroy();
+            cashChartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Entrate', 'Fisse', 'Variabili', 'Staff (stima)', 'Saldo'],
+                    datasets: [{
+                        data: [income, fixed, variable, monthlyStaffCost, net],
+                        backgroundColor: ['#059669', '#d97706', '#e11d48', '#4f46e5', '#006837'],
+                        borderRadius: 8
+                    }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+            });
+        }
+
+        function renderSettingsView() {
+            document.getElementById('setStore').value = state.settings.storeName;
+            document.getElementById('setOperator').value = state.settings.operator;
+            document.getElementById('shiftTypesList').innerHTML = state.settings.shiftTypes.map((st, idx) => `
+                <div class="flex items-center gap-2 p-2 rounded-xl bg-gray-50 border text-xs">
+                    <span class="font-extrabold w-8">${st.code}</span>
+                    <input value="${st.label}" onchange="state.settings.shiftTypes[${idx}].label=this.value;saveState();renderGrid()" class="flex-1 px-2 py-1 border rounded bg-white">
+                    <input value="${st.time}" onchange="state.settings.shiftTypes[${idx}].time=this.value;saveState();renderGrid()" class="w-40 px-2 py-1 border rounded bg-white">
+                    <input type="number" step="0.5" value="${st.hours}" onchange="state.settings.shiftTypes[${idx}].hours=Number(this.value);saveState();renderGrid()" class="w-16 px-2 py-1 border rounded bg-white text-right">
+                </div>
+            `).join('');
+
+            document.getElementById('auditLogList').innerHTML = state.auditLog.map(l => `
+                <div class="p-2.5 rounded-xl bg-gray-50 border">
+                    <div class="flex justify-between font-bold"><span>${l.action}</span><span class="text-gray-400">${l.ts.slice(0, 16).replace('T', ' ')}</span></div>
+                    <div class="text-gray-600">${l.actor}: ${l.detail}</div>
+                </div>
+            `).join('') || '<p class="text-gray-400">Nessun evento registrato.</p>';
+        }
+
+        async function saveSettings() {
+            state.settings.storeName = document.getElementById('setStore').value.trim() || 'Todis #142';
+            state.settings.operator = document.getElementById('setOperator').value.trim() || 'Responsabile';
+            const sPin = document.getElementById('setShiftPin').value.trim();
+            const cPin = document.getElementById('setCashPin').value.trim();
+            if (sPin) state.settings.shiftPinHash = await hashPin(sPin);
+            if (cPin) { state.settings.cashPinHash = await hashPin(cPin); cashUnlocked = false; }
+            logAudit('SETTINGS', 'Impostazioni aggiornate');
+            saveState();
+            renderGrid();
+            renderSettingsView();
+            toast('Impostazioni salvate', 'success');
+        }
+
+        function addCustomShiftType() {
+            const code = prompt('Codice turno (es. N):')?.trim().toUpperCase();
+            if (!code) return;
+            const label = prompt('Etichetta:', 'Notte') || code;
+            const time = prompt('Orario:', '20:00-02:00') || 'Custom';
+            const hours = Number(prompt('Ore:', '6') || 6);
+            state.settings.shiftTypes.push({ code, label, time, hours, slot: 'custom', color: 'bg-indigo-100 text-indigo-900 border-indigo-200' });
+            saveState();
+            renderSettingsView();
+            renderGrid();
+        }
+
+        function exportBackupJSON() {
+            const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `todis_backup_${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+        }
+
+        function importBackupJSON(ev) {
+            const file = ev.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                try {
+                    const def = createDefaultState();
+                    const parsed = JSON.parse(reader.result);
+                    state = {
+                        ...def,
+                        ...parsed,
+                        settings: {
+                            ...def.settings,
+                            ...(parsed.settings || {}),
+                            shiftTypes: parsed.settings?.shiftTypes?.length ? parsed.settings.shiftTypes : def.settings.shiftTypes
+                        },
+                        cash: { ...def.cash, ...(parsed.cash || {}) }
+                    };
+                    saveState();
+                    renderGrid();
+                    toast('Backup importato', 'success');
+                } catch {
+                    toast('File JSON non valido', 'error');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        const SUPABASE_URL = 'https://uqoeyuanklntllauyoauw.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxb2V5dWFua2xudGxhdXlvYXV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2NzMzNTEsImV4cCI6MjExMzI0OTM1MX0.Vr5C0qLjlcgXptp0m7DXh2XJZ6qnTV7hLGEDmD_k8BY';
+        const STORE_KEY = 'todis-142';
+
+        const sbClient = (window.supabase && SUPABASE_URL.startsWith('https://'))
+            ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+            : null;
+
+        let cloudSyncTimer = null;
+
+        function mergeLoadedState(parsed) {
+            const def = createDefaultState();
+            return {
+                ...def,
+                ...parsed,
+                settings: {
+                    ...def.settings,
+                    ...(parsed?.settings || {}),
+                    shiftTypes: parsed?.settings?.shiftTypes?.length ? parsed.settings.shiftTypes : def.settings.shiftTypes
+                },
+                cash: { ...def.cash, ...(parsed?.cash || {}) }
+            };
+        }
+
+        async function pushStateToCloud() {
+            if (!sbClient) return;
+            const { error } = await sbClient
+                .from('todis_store_state')
+                .upsert({
+                    store_key: STORE_KEY,
+                    payload: state,
+                    updated_at: new Date().toISOString()
+                }, { onConflict: 'store_key' });
+            if (error) console.warn('Sync Supabase fallito:', error.message);
+        }
+
+        function scheduleCloudSync() {
+            if (!sbClient) return;
+            clearTimeout(cloudSyncTimer);
+            cloudSyncTimer = setTimeout(pushStateToCloud, 600);
+        }
+
+        const _origSaveState = saveState;
+        saveState = function () {
+            _origSaveState();
+            scheduleCloudSync();
+        };
+
+        async function pullStateFromCloud() {
+            if (!sbClient) return;
+            const { data, error } = await sbClient
+                .from('todis_store_state')
+                .select('payload')
+                .eq('store_key', STORE_KEY)
+                .maybeSingle();
+            if (error || !data?.payload) return;
+            state = mergeLoadedState(data.payload);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            cashUnlocked = !state.settings.cashPinHash;
+            renderGrid();
+            toast('Dati sincronizzati da Supabase', 'success');
+        }
+
+        function subscribeRealtimeState() {
+            if (!sbClient) return;
+            sbClient
+                .channel('todis-state-live')
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'todis_store_state',
+                    filter: `store_key=eq.${STORE_KEY}`
+                }, (payload) => {
+                    const nextPayload = payload.new?.payload;
+                    if (!nextPayload) return;
+                    state = mergeLoadedState(nextPayload);
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                    renderGrid();
+                })
+                .subscribe();
+        }
+
+        renderGrid();
+        if (window.lucide) lucide.createIcons();
+        pullStateFromCloud();
+        subscribeRealtimeState();
+    </script>
+</body>
+</html>
