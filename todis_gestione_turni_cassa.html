@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Todis - Gestione Turni &amp; Cassa</title>
@@ -1452,8 +1453,92 @@
             reader.readAsText(file);
         }
 
+        const SUPABASE_URL = 'https://uqoeyuanklntllauyoauw.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxb2V5dWFua2xudGxhdXlvYXV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2NzMzNTEsImV4cCI6MjExMzI0OTM1MX0.Vr5C0qLjlcgXptp0m7DXh2XJZ6qnTV7hLGEDmD_k8BY';
+        const STORE_KEY = 'todis-142';
+
+        const sbClient = (window.supabase && SUPABASE_URL.startsWith('https://'))
+            ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+            : null;
+
+        let cloudSyncTimer = null;
+
+        function mergeLoadedState(parsed) {
+            const def = createDefaultState();
+            return {
+                ...def,
+                ...parsed,
+                settings: {
+                    ...def.settings,
+                    ...(parsed?.settings || {}),
+                    shiftTypes: parsed?.settings?.shiftTypes?.length ? parsed.settings.shiftTypes : def.settings.shiftTypes
+                },
+                cash: { ...def.cash, ...(parsed?.cash || {}) }
+            };
+        }
+
+        async function pushStateToCloud() {
+            if (!sbClient) return;
+            const { error } = await sbClient
+                .from('todis_store_state')
+                .upsert({
+                    store_key: STORE_KEY,
+                    payload: state,
+                    updated_at: new Date().toISOString()
+                }, { onConflict: 'store_key' });
+            if (error) console.warn('Sync Supabase fallito:', error.message);
+        }
+
+        function scheduleCloudSync() {
+            if (!sbClient) return;
+            clearTimeout(cloudSyncTimer);
+            cloudSyncTimer = setTimeout(pushStateToCloud, 600);
+        }
+
+        const _origSaveState = saveState;
+        saveState = function () {
+            _origSaveState();
+            scheduleCloudSync();
+        };
+
+        async function pullStateFromCloud() {
+            if (!sbClient) return;
+            const { data, error } = await sbClient
+                .from('todis_store_state')
+                .select('payload')
+                .eq('store_key', STORE_KEY)
+                .maybeSingle();
+            if (error || !data?.payload) return;
+            state = mergeLoadedState(data.payload);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            cashUnlocked = !state.settings.cashPinHash;
+            renderGrid();
+            toast('Dati sincronizzati da Supabase', 'success');
+        }
+
+        function subscribeRealtimeState() {
+            if (!sbClient) return;
+            sbClient
+                .channel('todis-state-live')
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'todis_store_state',
+                    filter: `store_key=eq.${STORE_KEY}`
+                }, (payload) => {
+                    const nextPayload = payload.new?.payload;
+                    if (!nextPayload) return;
+                    state = mergeLoadedState(nextPayload);
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                    renderGrid();
+                })
+                .subscribe();
+        }
+
         renderGrid();
         if (window.lucide) lucide.createIcons();
+        pullStateFromCloud();
+        subscribeRealtimeState();
     </script>
 </body>
 </html>
